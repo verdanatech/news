@@ -28,6 +28,8 @@
  * -------------------------------------------------------------------------
  */
 
+use Glpi\DBAL\QueryExpression;
+
 function plugin_news_install()
 {
     /** @var DBmysql $DB */
@@ -59,7 +61,8 @@ function plugin_news_install()
          `is_displayed_oncentral`          TINYINT NOT NULL,
          `is_displayed_onservicecatalog`   TINYINT NOT NULL DEFAULT 0,
          `display_dates`            TINYINT NOT NULL DEFAULT 1,
-         `background_color`         VARCHAR(255) NOT NULL DEFAULT '$white',
+         `is_important`             TINYINT NOT NULL DEFAULT 0,
+         `background_color`        VARCHAR(255) NOT NULL DEFAULT '$white',
          `text_color`               VARCHAR(255) NOT NULL DEFAULT '$dark',
          `emphasis_color`           VARCHAR(255) NOT NULL DEFAULT '$dark',
          `size`                     VARCHAR(255) NOT NULL DEFAULT '$medium',
@@ -156,6 +159,9 @@ function plugin_news_install()
     if (!$DB->fieldExists($alert_table, 'is_active') && $migration->addField($alert_table, 'is_active', 'bool')) {
         $migration->addKey($alert_table, 'is_active');
     }
+
+    // index used to find the alerts to display, which would otherwise scan every past alert
+    $migration->addKey($alert_table, ['is_active', 'is_deleted', 'date_end'], 'is_active_is_deleted_date_end');
 
     // fix is_default default value
     $alert_fields = $DB->listFields($alert_table);
@@ -293,6 +299,27 @@ function plugin_news_install()
         );
     }
 
+    // Add is_important field (GLPI "alert-important" style: filled background)
+    if (!$DB->fieldExists($alert_table, 'is_important')) {
+        $migration->addField(
+            $alert_table,
+            'is_important',
+            'bool',
+            ['value' => '0'],
+        );
+        // Custom alerts with a colored background become important alerts of that color
+        $migration->addPostQuery(
+            $DB->buildUpdate(
+                $alert_table,
+                [
+                    'is_important'   => 1,
+                    'emphasis_color' => new QueryExpression($DB::quoteName('background_color')),
+                ],
+                ['NOT' => ['background_color' => PluginNewsAlert::WHITE]],
+            ),
+        );
+    }
+
     // Build or rebuild templates data
     // -> Will fill new columns (colors + icon) with the expected values for each
     //    templates
@@ -360,4 +387,18 @@ function plugin_news_uninstall()
     ]);
 
     return true;
+}
+
+/**
+ * Declare foreign keys to core tables, so that core usage checks and replacements take them into account
+ *
+ * @return array
+ */
+function plugin_news_getDatabaseRelations()
+{
+    return [
+        'glpi_entities' => [
+            'glpi_plugin_news_alerts' => 'entities_id',
+        ],
+    ];
 }
